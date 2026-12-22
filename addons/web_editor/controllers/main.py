@@ -2,6 +2,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import io
 import logging
+import os
 import re
 import time
 import requests
@@ -14,7 +15,7 @@ from odoo.http import request
 from odoo import http, tools, _, SUPERUSER_ID
 from odoo.addons.http_routing.models.ir_http import slug
 from odoo.exceptions import UserError
-from odoo.modules.module import get_module_path, get_resource_path
+from odoo.modules.module import get_module_path
 from odoo.tools.misc import file_open
 
 from ..models.ir_attachment import SUPPORTED_IMAGE_MIMETYPES
@@ -523,6 +524,29 @@ class Web_Editor(http.Controller):
         attachment.generate_access_token()
         return '%s?access_token=%s' % (attachment.image_src, attachment.access_token)
 
+    def _get_shape_svg(self, module, filename):
+        """Return the content of an svg shipped in ``<module>/static/shapes``.
+
+        ``module`` and ``filename`` come straight from a public URL, so the
+        resolved path must stay inside the module's shapes directory and must
+        be an svg file. Every rejection is a 404, so that the response does not
+        reveal whether a path exists on the server.
+        """
+        module_path = get_module_path(module, display_warning=False)
+        if not module_path:
+            raise werkzeug.exceptions.NotFound()
+        shapes_dir = os.path.join(os.path.normpath(module_path), 'static', 'shapes', '')
+        shape_path = os.path.normpath(os.path.join(shapes_dir, filename))
+        if not shape_path.startswith(shapes_dir):
+            raise werkzeug.exceptions.NotFound()
+        try:
+            with tools.file_open(shape_path, 'r', filter_ext=('.svg',)) as file:
+                return file.read()
+        except (OSError, ValueError):
+            # OSError: no such file; ValueError: not an svg, outside of the
+            # addons paths, or not a text file.
+            raise werkzeug.exceptions.NotFound()
+
     @http.route(['/web_editor/shape/<module>/<path:filename>'], type='http', auth="public", website=True)
     def shape(self, module, filename, **kwargs):
         """
@@ -535,11 +559,7 @@ class Web_Editor(http.Controller):
                 raise werkzeug.exceptions.NotFound()
             svg = b64decode(attachment.datas).decode('utf-8')
         else:
-            shape_path = get_resource_path(module, 'static', 'shapes', filename)
-            if not shape_path:
-                raise werkzeug.exceptions.NotFound()
-            with tools.file_open(shape_path, 'r') as file:
-                svg = file.read()
+            svg = self._get_shape_svg(module, filename)
 
         user_colors = []
         for key, value in kwargs.items():
